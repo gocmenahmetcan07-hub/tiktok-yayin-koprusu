@@ -1,96 +1,85 @@
-const express = require('express');
-const http = require('http');
-const WebSocket = require('ws');
-const { WebcastPushConnection } = require('tiktok-live-connector');
-
-const PORT = process.env.PORT || 3000;
-const TIKTOK_USERNAME = (process.env.TIKTOK_USERNAME || '').replace(/^@/, '').trim();
+const express = require("express");
+const http = require("http");
+const WebSocket = require("ws");
+const { WebcastPushConnection } = require("tiktok-live-connector");
 
 const app = express();
 const server = http.createServer(app);
 const wss = new WebSocket.Server({ server });
 
-app.get('/', (req, res) => {
-  res.status(200).send('TikTok Yayin Koprusu Aktif');
+const PORT = process.env.PORT || 3000;
+const TIKTOK_USERNAME = (process.env.TIKTOK_USERNAME || "").replace(/^@/, "").trim();
+
+app.get("/", (req, res) => {
+  res.status(200).send("TikTok Yayin Koprusu Aktif");
 });
 
 function broadcast(payload) {
-  const data = JSON.stringify(payload);
+  const msg = JSON.stringify(payload);
   wss.clients.forEach((client) => {
     if (client.readyState === WebSocket.OPEN) {
-      client.send(data);
+      client.send(msg);
     }
   });
 }
 
-function extractAnswer(commentText = '') {
-  const clean = commentText.toUpperCase().trim();
-  const match = clean.match(/\b([ABCD])\b/);
-  return match ? match[1] : null;
-}
+let tiktokConnection = null;
 
-if (!TIKTOK_USERNAME) {
-  console.warn('UYARI: TIKTOK_USERNAME ortam degiskeni ayarlanmadi!');
-} else {
-  const tiktokLive = new WebcastPushConnection(TIKTOK_USERNAME, {
+function startTikTok() {
+  if (!TIKTOK_USERNAME) {
+    console.log("TIKTOK_USERNAME tanimli degil, kopru beklemede.");
+    return;
+  }
+
+  tiktokConnection = new WebcastPushConnection(TIKTOK_USERNAME, {
     enableExtendedGiftInfo: true
   });
 
-  function connectTikTok() {
-    tiktokLive.connect()
-      .then((state) => {
-        console.log(`@${TIKTOK_USERNAME} canli yayinina baglanildi (Room ID: ${state.roomId})`);
-        broadcast({ type: 'status', connected: true, username: TIKTOK_USERNAME });
-      })
-      .catch((err) => {
-        console.error('TikTok baglanti hatasi:', err.message || err);
-        broadcast({ type: 'status', connected: false, error: err.message || 'Baglanamadi' });
-        setTimeout(connectTikTok, 8000);
-      });
-  }
+  tiktokConnection
+    .connect()
+    .then((state) => {
+      console.log(`TikTok baglandi: roomId=${state.roomId}`);
+      broadcast({ type: "status", connected: true, user: TIKTOK_USERNAME });
+    })
+    .catch((err) => {
+      console.log("TikTok baglanti hatasi (yeniden denenecek):", err.message || err);
+      setTimeout(startTikTok, 15000);
+    });
 
-  connectTikTok();
-
-  tiktokLive.on('chat', (msg) => {
-    const user = msg.uniqueId || msg.nickname || 'Izleyici';
-    const text = msg.comment || '';
-    const answer = extractAnswer(text);
-
+  tiktokConnection.on("chat", (data) => {
+    const text = (data.comment || "").trim();
+    const match = text.match(/^[abcdABCD]$/);
     broadcast({
-      type: 'chat',
-      user,
+      type: "chat",
+      user: data.uniqueId,
       comment: text,
-      answer
+      answer: match ? match[0].toUpperCase() : null
     });
   });
 
-  tiktokLive.on('gift', (data) => {
-    if (data.giftType === 1 && !data.repeatEnd) {
-      return;
-    }
-
-    const giftName = (data.giftName || '').toLowerCase();
-    const count = Number(data.repeatCount || 1);
-    const isRose = giftName.includes('rose') || giftName.includes('gül') || giftName.includes('gul');
-
-    if (isRose) {
-      broadcast({
-        type: 'gift',
-        user: data.uniqueId || data.nickname || 'Izleyici',
-        giftName: data.giftName || 'Rose',
-        count,
-        amountPerRose: 0.20
-      });
-    }
+  tiktokConnection.on("gift", (data) => {
+    if (data.giftType === 1 && !data.repeatEnd) return;
+    const isRose = /rose|gül|gul/i.test(data.giftName || "");
+    broadcast({
+      type: "gift",
+      user: data.uniqueId,
+      giftName: data.giftName,
+      count: data.repeatCount || 1,
+      amountPerRose: isRose ? 0.2 : 0
+    });
   });
 
-  tiktokLive.on('streamEnd', () => {
-    console.log('Canli yayin sona erdi, yeniden baglanmak icin bekleniyor...');
-    broadcast({ type: 'status', connected: false });
-    setTimeout(connectTikTok, 10000);
+  tiktokConnection.on("disconnected", () => {
+    console.log("TikTok baglantisi koptu, yeniden baglaniliyor...");
+    setTimeout(startTikTok, 10000);
   });
 }
 
-server.listen(PORT, () => {
+wss.on("connection", (ws) => {
+  ws.send(JSON.stringify({ type: "status", connected: Boolean(tiktokConnection), user: TIKTOK_USERNAME }));
+});
+
+server.listen(PORT, "0.0.0.0", () => {
   console.log(`Sunucu ${PORT} portunda calisiyor`);
+  startTikTok();
 });
