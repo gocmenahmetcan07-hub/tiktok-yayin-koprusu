@@ -7,7 +7,7 @@
   },
   "dependencies": {
     "express": "^4.19.2",
-    "tiktok-live-connector": "^1.2.5",
+    "tiktok-live-connector": "latest",
     "ws": "^8.17.1"
   }
 }
