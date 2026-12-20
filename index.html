@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TikTok Bilgi Yarışması & Gül Kumbarası</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #111318; color: #fff; margin: 0; padding: 16px; }
+    .card { max-width: 520px; margin: 0 auto; background: #1b1f2a; border-radius: 14px; padding: 16px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .badge { background: #e11d48; padding: 4px 10px; border-radius: 999px; font-weight: 700; font-size: 12px; }
+    .status { font-size: 13px; color: #cbd5e1; margin: 10px 0; }
+    .box { background: #111318; border-radius: 10px; padding: 12px; margin-top: 10px; }
+    button { background: #2563eb; color: #fff; border: 0; border-radius: 8px; padding: 10px 12px; font-weight: 600; cursor: pointer; }
+    input { width: 100%; box-sizing: border-box; padding: 9px; border-radius: 8px; border: 1px solid #334155; background: #0f172a; color: #fff; margin-top: 6px; }
+    .log { font-size: 13px; max-height: 140px; overflow: auto; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="row">
+      <span class="badge">CANLI</span>
+      <strong id="kumbara">🐷 Kumbara: 0,00 TL (0 Gül)</strong>
+    </div>
+    <div id="status" class="status">🟡 Köprüye bağlanıyor...</div>
+
+    <div class="box">
+      <div id="winner">Yorumlarda İlk Bilen İzleyici: bekleniyor</div>
+      <h3 id="questionText" style="margin:8px 0;">SORU #1 • A, B, C veya D yazın</h3>
+      <button type="button" id="nextBtn">Sonraki / Kazananı Sıfırla</button>
+    </div>
+
+    <div class="box">
+      <strong>Yeni Soru Yaz</strong>
+      <input id="qInput" placeholder="Soru metni..." />
+      <div class="row" style="margin-top:8px;">
+        <button type="button" id="startQ">Soruyu Başlat</button>
+        <button type="button" id="testRose">+ Gül Test Et</button>
+      </div>
+    </div>
+
+    <div class="box">
+      <strong>Son Gül / Yorum Akışı</strong>
+      <div id="log" class="log"></div>
+    </div>
+  </div>
+
+  <script>
+    const WS_URL = "wss://tiktok-yayin-koprusu-1.onrender.com";
+    let totalRoses = 0;
+    let totalTL = 0;
+    let winnerLocked = false;
+    let qCount = 1;
+
+    const statusEl = document.getElementById("status");
+    const winnerEl = document.getElementById("winner");
+    const kumbaraEl = document.getElementById("kumbara");
+    const logEl = document.getElementById("log");
+
+    function addLog(text) {
+      const div = document.createElement("div");
+      div.textContent = text;
+      logEl.prepend(div);
+    }
+
+    function addRose(user, count = 1, amountPerRose = 0.2) {
+      const qty = Math.max(1, Number(count) || 1);
+      const rate = Number(amountPerRose) || 0.2;
+      totalRoses += qty;
+      totalTL += qty * rate;
+      kumbaraEl.textContent = `🐷 Kumbara: ${totalTL.toFixed(2).replace(".", ",")} TL (${totalRoses} Gül)`;
+      addLog(`🌹 ${user || "İzleyici"} x${qty} (+${(qty * rate).toFixed(2).replace(".", ",")} TL)`);
+    }
+
+    function handleChat(user, answer, comment) {
+      if (comment) addLog(`💬 ${user || "İzleyici"}: ${comment}`);
+      if (answer && !winnerLocked) {
+        winnerLocked = true;
+        winnerEl.textContent = `🏆 İlk Bilen: ${user || "İzleyici"} (${answer})`;
+      }
+    }
+
+    function connect() {
+      const ws = new WebSocket(WS_URL);
+      ws.onopen = () => { statusEl.textContent = "🟢 Köprü bağlı — yayın bekleniyor"; };
+      ws.onmessage = (e) => {
+        let data;
+        try { data = JSON.parse(e.data); } catch { return; }
+        if (data.type === "status") {
+          statusEl.textContent = data.connected ? `🟢 TikTok bağlı (@${data.user})` : "🟡 Köprü açık, yayın bekleniyor";
+        } else if (data.type === "chat") {
+          handleChat(data.user, data.answer, data.comment);
+        } else if (data.type === "gift") {
+          addRose(data.user, data.count, data.amountPerRose);
+        }
+      };
+      ws.onclose = () => {
+        statusEl.textContent = "🔴 Bağlantı koptu, yeniden bağlanıyor...";
+        setTimeout(connect, 4000);
+      };
+    }
+
+    document.getElementById("nextBtn").onclick = () => {
+      winnerLocked = false;
+      winnerEl.textContent = "Yorumlarda İlk Bilen İzleyici: bekleniyor";
+    };
+    document.getElementById("startQ").onclick = () => {
+      const txt = document.getElementById("qInput").value.trim();
+      qCount += 1;
+      winnerLocked = false;
+      winnerEl.textContent = "Yorumlarda İlk Bilen İzleyici: bekleniyor";
+      document.getElementById("questionText").textContent = `SORU #${qCount} • ${txt || "A, B, C veya D yazın"}`;
+    };
+    document.getElementById("testRose").onclick = () => addRose("Testİzleyici", 1, 0.2);
+
+    connect();
+  </script>
+</body>
+</html>
